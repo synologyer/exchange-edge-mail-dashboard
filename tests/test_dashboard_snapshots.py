@@ -78,13 +78,27 @@ class DashboardSnapshotTest(unittest.TestCase):
         self.write_mail(datetime.now(timezone.utc) - timedelta(hours=1))
         app.background_index_once()
         self.assertTrue(app.dashboard(1)['sync']['nodes'][0]['online'])
-        later = time.time() + 60
+        later = int(time.time()) + 60
         app._sync_state['mx1']['lastSuccess'] = later
         sync = app.dashboard(1)['sync']
         self.assertEqual(datetime.fromisoformat(sync['lastSuccess']).timestamp(), later)
         self.assertTrue(sync['newestRecord'])
         app._sync_state['mx1']['lastError'] = 'connection refused'
         self.assertFalse(app.dashboard(1)['sync']['nodes'][0]['online'])
+
+    def test_refused_connection_marks_node_offline(self):
+        self.write_mail(datetime.now(timezone.utc) - timedelta(hours=1))
+        app.background_index_once()
+        self.assertTrue(app.dashboard(1)['sync']['nodes'][0]['online'])
+        app._sync_state['mx1']['lastSuccess'] = time.time() - 3600
+        self.node.update(port=22, user='reader', password='x', passwordFile='', fingerprint='', root='/logs')
+        fake = mock.Mock()
+        fake.Transport.side_effect = OSError('connection refused')
+        with mock.patch.object(app, 'paramiko', fake), self.assertRaises(OSError):
+            app.sync_sftp_node(self.node)
+        node = app.dashboard(1)['sync']['nodes'][0]
+        self.assertFalse(node['online'])
+        self.assertEqual(node['lastError'], 'connection refused')
 
     def test_fresh_snapshot_is_not_rebuilt(self):
         self.write_mail(datetime.now(timezone.utc) - timedelta(hours=1))

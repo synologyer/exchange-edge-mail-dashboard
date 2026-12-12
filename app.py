@@ -101,10 +101,11 @@ def sync_sftp_node(node, force=False):
         now = time.time()
         if not force and now - state["lastSuccess"] < SFTP_SYNC_SECONDS:
             return
-        if not node["user"] or not secret_password(node):
-            raise RuntimeError(f"{node['name']}: username and password/password file are required")
-        transport = paramiko.Transport((node["host"], node["port"]))
+        transport = None
         try:
+            if not node["user"] or not secret_password(node):
+                raise RuntimeError(f"{node['name']}: username and password/password file are required")
+            transport = paramiko.Transport((node["host"], node["port"]))
             transport.start_client(timeout=15)
             verify_host_key(transport.get_remote_server_key(), node["fingerprint"])
             transport.auth_password(node["user"], secret_password(node))
@@ -146,7 +147,8 @@ def sync_sftp_node(node, force=False):
             state["lastError"] = str(exc)
             raise
         finally:
-            transport.close()
+            if transport:
+                transport.close()
 
 
 def sync_sftp_logs(force=False):
