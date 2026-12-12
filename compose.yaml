@@ -9,6 +9,7 @@ services:
       - .env
     environment:
       TZ: ${TZ:-Asia/Shanghai}
+      ACCESS_TOKEN: ${ACCESS_TOKEN:-}
       COMPANY_DOMAIN: ${COMPANY_DOMAIN:?set COMPANY_DOMAIN in .env}
       TRUSTED_EXCHANGE_IP: ${TRUSTED_EXCHANGE_IP:-}
       TRUSTED_EXCHANGE_IPS: ${TRUSTED_EXCHANGE_IPS:-}

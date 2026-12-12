@@ -3,6 +3,7 @@ LABEL org.opencontainers.image.title="Exchange Edge Mail Dashboard" \
       org.opencontainers.image.description="Read-only web dashboard for Exchange 2019 Edge Transport logs"
 WORKDIR /app
 COPY app.py /app/app.py
+COPY access.py /app/access.py
 COPY queue_snapshots.py /app/queue_snapshots.py
 COPY mail_status.py /app/mail_status.py
 COPY mail_health.py /app/mail_health.py

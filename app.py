@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from access import DENIED_PAGE, AccessKey
 from mail_status import MailStatus
 from queue_snapshots import QueueSnapshots
 
@@ -910,7 +911,48 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Expires", "0")
         super().end_headers()
 
+    def allowed(self):
+        """Check the access key; answers the request itself when access is not granted."""
+        if not access_key.enabled or access_key.has_cookie(self.headers.get("Cookie")):
+            return True
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/health":
+            # Container health checks have no key: report up or down, without server details.
+            online = any(not _sync_state[node["name"]]["lastError"]
+                         and (_sync_state[node["name"]]["lastSuccess"] if node["host"] else node["localRoot"].is_dir())
+                         for node in EDGE_NODES)
+            self.send_json({"status": "ok" if online else "error"}, 200 if online else 503)
+            return False
+        remaining = access_key.redeem(parsed.query)
+        if remaining is not None:
+            # Redirect within this site only, so the key leaves the address bar and history entry.
+            path = "/" + parsed.path.lstrip("/\\")
+            self.send_response(303)
+            self.send_header("Location", path + (f"?{remaining}" if remaining else ""))
+            self.send_header("Set-Cookie", access_key.cookie(self.headers.get("X-Forwarded-Proto", "").lower() == "https"))
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return False
+        if parsed.path.startswith("/api/"):
+            self.send_json({"error": "需要访问链接，请用管理员提供的完整链接重新打开"}, 401)
+            return False
+        body = DENIED_PAGE.encode("utf-8")
+        self.send_response(401)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+        return False
+
+    def do_HEAD(self):
+        if self.allowed():
+            super().do_HEAD()
+
     def do_GET(self):
+        if not self.allowed():
+            return None
         parsed = urlparse(self.path)
         if parsed.path == "/api/queues":
             query = parse_qs(parsed.query)
@@ -986,10 +1028,12 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def log_message(self, fmt, *args):
-        print(f"{self.address_string()} - {fmt % args}", flush=True)
+        line = re.sub(r"([?&]token=)[^&\s\"]*", r"\1***", fmt % args)
+        print(f"{self.address_string()} - {line}", flush=True)
 
 
 queue_snapshots = QueueSnapshots(EDGE_NODES, secret_password, verify_host_key, paramiko,
@@ -997,8 +1041,13 @@ queue_snapshots = QueueSnapshots(EDGE_NODES, secret_password, verify_host_key, p
 mail_status = MailStatus(mail_node(), secret_password, verify_host_key, paramiko,
     int(os.getenv("MAIL_SYNC_SECONDS", "60")), int(os.getenv("MAIL_STALE_SECONDS", "900")),
     int(os.getenv("MAIL_BACKUP_WARN_DAYS", "7")))
+access_key = AccessKey(os.getenv("ACCESS_TOKEN", ""))
 
 if __name__ == "__main__":
+    if not access_key.enabled:
+        print("WARNING: ACCESS_TOKEN is not set; anyone who can reach this address can read the mail logs.", flush=True)
+    elif not access_key.usable:
+        print("ERROR: ACCESS_TOKEN is shorter than 32 characters; all pages are locked until it is replaced.", flush=True)
     print(f"Exchange Edge dashboard listening on 0.0.0.0:{PORT}; nodes={','.join(node['name'] for node in EDGE_NODES)}", flush=True)
     threading.Thread(target=background_index_loop, name="log-indexer", daemon=True).start()
     queue_snapshots.start()

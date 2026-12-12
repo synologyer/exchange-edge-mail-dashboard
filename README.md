@@ -64,6 +64,7 @@ services:
       - "8080:8080"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
+      ACCESS_TOKEN: ${ACCESS_TOKEN:-}
       COMPANY_DOMAIN: ${COMPANY_DOMAIN:?set COMPANY_DOMAIN in .env}
       TRUSTED_EXCHANGE_IP: ${TRUSTED_EXCHANGE_IP:?set TRUSTED_EXCHANGE_IP in .env}
       EDGE_HOST: ${EDGE_HOST:?set EDGE_HOST in .env}
@@ -138,6 +139,19 @@ docker compose logs --tail=100
 docker compose pull
 docker compose up -d
 ```
+
+## 访问密钥
+
+仪表盘含有邮件地址、主题和服务器状态，建议设置访问密钥。在 `.env` 所在目录生成并写入：
+
+```bash
+echo "ACCESS_TOKEN=$(openssl rand -hex 32)" >> .env
+docker compose up -d
+```
+
+之后用完整链接打开一次：`https://你的域名/?token=密钥`。页面会自动去掉地址中的密钥，并在此浏览器记住 30 天；没有密钥时，页面和接口都不返回数据。`/api/health` 仍可用于健康检查，但只返回是否正常。
+
+链接等同于密码，只发给需要的人；反向代理或 WAF 的访问日志可能记录首次打开的完整链接。更换 `ACCESS_TOKEN` 并重启容器，所有旧链接和已登录的浏览器立即失效。
 
 ## 多 MX / Edge 集群模式
 
@@ -273,6 +287,7 @@ Copy-Item .\Collect-EdgeSyncStatus.ps1 C:\ProgramData\ExchangeEdgeDashboardEdgeS
 
 | 变量 | 默认值 | 说明 |
 |---|---|---|
+| `ACCESS_TOKEN` | 空 | 网站访问密钥，至少 32 个字符；为空时不限制访问，过短时锁定网站 |
 | `COMPANY_DOMAIN` | 必填 | 公司发件域名 |
 | `TRUSTED_EXCHANGE_IP` | 必填 | 向 Edge 提交外发邮件的 Mail 服务器 IP |
 | `TRUSTED_EXCHANGE_IPS` | 多节点时必填 | 可信 Mail 服务器 IP，多个用逗号分隔 |
