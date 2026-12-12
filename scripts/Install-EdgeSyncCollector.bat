@@ -30,10 +30,12 @@ if not errorlevel 1 (
     exit /b 1
 )
 
-if not exist "%INSTALL_DIR%\" mkdir "%INSTALL_DIR%"
-if errorlevel 1 exit /b 1
-if not exist "%OUTPUT_DIR%\" mkdir "%OUTPUT_DIR%"
-if errorlevel 1 exit /b 1
+if not exist "%INSTALL_DIR%\" (
+    mkdir "%INSTALL_DIR%" || exit /b 1
+)
+if not exist "%OUTPUT_DIR%\" (
+    mkdir "%OUTPUT_DIR%" || exit /b 1
+)
 rem Only Administrators and SYSTEM may change the script. The reader may only read the result.
 icacls "%INSTALL_DIR%" /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" >nul
 if errorlevel 1 (

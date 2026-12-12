@@ -995,7 +995,8 @@ class Handler(SimpleHTTPRequestHandler):
 queue_snapshots = QueueSnapshots(EDGE_NODES, secret_password, verify_host_key, paramiko,
     int(os.getenv('QUEUE_SYNC_SECONDS', '30')), int(os.getenv('QUEUE_STALE_SECONDS', '120')))
 mail_status = MailStatus(mail_node(), secret_password, verify_host_key, paramiko,
-    int(os.getenv("MAIL_SYNC_SECONDS", "60")), int(os.getenv("MAIL_STALE_SECONDS", "900")))
+    int(os.getenv("MAIL_SYNC_SECONDS", "60")), int(os.getenv("MAIL_STALE_SECONDS", "900")),
+    int(os.getenv("MAIL_BACKUP_WARN_DAYS", "7")))
 
 if __name__ == "__main__":
     print(f"Exchange Edge dashboard listening on 0.0.0.0:{PORT}; nodes={','.join(node['name'] for node in EDGE_NODES)}", flush=True)

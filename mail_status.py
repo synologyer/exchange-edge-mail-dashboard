@@ -1,31 +1,14 @@
-"""Reads the Mailbox server's Test-EdgeSynchronization result over SFTP; runs no remote command."""
+"""Reads the Mailbox server's EdgeSync and health results over SFTP; runs no remote command."""
 import json
 import threading
 import time
 from datetime import datetime, timezone
 
+from mail_health import assess, clean_text, clean_time, validate_health
 from queue_snapshots import read_remote_file
 
-MAX_BYTES = 64 * 1024
+MAX_BYTES = 1024 * 1024
 TEXT_FIELDS = ('name', 'syncStatus', 'leaseHolder', 'failureDetail')
-
-
-def clean_text(value, limit=2000):
-    if value is None:
-        return ''
-    if not isinstance(value, str):
-        raise ValueError('同步结果字段必须是文本')
-    return value.strip()[:limit]
-
-
-def clean_time(value, required=False):
-    value = clean_text(value, 64)
-    if not value and not required:
-        return ''
-    stamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    if stamp.tzinfo is None:
-        raise ValueError('时间必须包含时区')
-    return stamp.astimezone(timezone.utc).isoformat()
 
 
 def validate_report(raw):
@@ -40,15 +23,17 @@ def validate_report(raw):
     if any(not r['name'] or not r['syncStatus'] for r in rows) or (value['status'] == 'ok' and not rows):
         raise ValueError('同步结果缺少名称或状态')
     return {'status': value['status'], 'error': clean_text(value.get('error')),
-            'collectedAt': clean_time(value.get('collectedAt'), required=True), 'results': rows}
+            'collectedAt': clean_time(value.get('collectedAt'), required=True), 'results': rows,
+            'health': validate_health(value.get('health'))}
 
 
 class MailStatus:
     """Keeps two facts apart: can we reach Mail, and what did Exchange say about EdgeSync."""
 
-    def __init__(self, node, password, verify, paramiko, interval=60, stale=900):
+    def __init__(self, node, password, verify, paramiko, interval=60, stale=900, backup_days=7):
         self.node, self.password, self.verify, self.paramiko = node, password, verify, paramiko
         self.interval, self.stale = max(10, interval), max(60, stale)
+        self.backup_days = max(0, backup_days)
         self.lock = threading.Lock()
         self.state = {'connected': None, 'connectionError': '', 'lastConnected': '', 'fileError': '', 'report': None}
 
@@ -97,16 +82,23 @@ class MailStatus:
     def payload(self):
         if not self.node['host']:
             return {'status': 'unconfigured', 'host': '', 'error': '', 'lastConnected': '',
+                    'health': {'status': 'unconfigured', 'problems': 0, 'collectedAt': '', 'sections': {}},
                     'edgeSync': {'status': 'unconfigured', 'error': '', 'collectedAt': '', 'results': []}}
         with self.lock:
             state = dict(self.state)
         report = state['report']
         sync = {'status': 'unknown', 'error': state['fileError'], 'collectedAt': '', 'results': []}
+        health = {'status': 'unknown', 'problems': 0, 'collectedAt': '', 'sections': {}}
         if report:
             sync.update(collectedAt=report['collectedAt'], results=report['results'],
                         error=state['fileError'] or report['error'])
             age = time.time() - datetime.fromisoformat(report['collectedAt']).timestamp()
-            if age > self.stale or age < -60:
+            old = age > self.stale or age < -60
+            if report['health'] is None:
+                health['status'] = 'outdated'
+            else:
+                health.update(assess(report['health'], old, self.backup_days), collectedAt=report['collectedAt'])
+            if old:
                 sync['status'] = 'stale'
             elif state['fileError'] or report['status'] == 'error':
                 sync['status'] = 'error'
@@ -118,4 +110,4 @@ class MailStatus:
             sync['status'] = 'error'
         return {'status': 'waiting' if state['connected'] is None else 'online' if state['connected'] else 'offline',
                 'host': self.node['host'], 'error': state['connectionError'],
-                'lastConnected': state['lastConnected'], 'edgeSync': sync}
+                'lastConnected': state['lastConnected'], 'edgeSync': sync, 'health': health}

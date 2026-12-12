@@ -31,6 +31,7 @@ services:
       MAIL_USERNAME: ${MAIL_USERNAME:-}
       MAIL_PASSWORD_FILE: ${MAIL_PASSWORD_FILE:-/run/edge-secrets/mail_password.txt}
       MAIL_HOST_KEY_SHA256: ${MAIL_HOST_KEY_SHA256:-}
+      MAIL_BACKUP_WARN_DAYS: ${MAIL_BACKUP_WARN_DAYS:-7}
       DATABASE_PATH: ${DATABASE_PATH:-/data/dashboard.db}
     secrets:
       - edge_password

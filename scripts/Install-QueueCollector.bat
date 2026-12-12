@@ -37,10 +37,12 @@ if not errorlevel 1 (
     exit /b 1
 )
 
-if not exist "%INSTALL_DIR%\" mkdir "%INSTALL_DIR%"
-if errorlevel 1 exit /b 1
-if not exist "%OUTPUT_DIR%\" mkdir "%OUTPUT_DIR%"
-if errorlevel 1 exit /b 1
+if not exist "%INSTALL_DIR%\" (
+    mkdir "%INSTALL_DIR%" || exit /b 1
+)
+if not exist "%OUTPUT_DIR%\" (
+    mkdir "%OUTPUT_DIR%" || exit /b 1
+)
 copy /y "%SOURCE_SCRIPT%" "%TARGET_SCRIPT%" >nul
 if errorlevel 1 exit /b 1
 

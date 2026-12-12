@@ -82,6 +82,7 @@ services:
       MAIL_USERNAME: ${MAIL_USERNAME:-}
       MAIL_PASSWORD_FILE: ${MAIL_PASSWORD_FILE:-/run/edge-secrets/mail_password.txt}
       MAIL_HOST_KEY_SHA256: ${MAIL_HOST_KEY_SHA256:-}
+      MAIL_BACKUP_WARN_DAYS: ${MAIL_BACKUP_WARN_DAYS:-7}
       DATABASE_PATH: ${DATABASE_PATH:-/data/dashboard.db}
     secrets:
       - edge_password
@@ -248,6 +249,26 @@ docker run -d \
 
 超过 `MAIL_STALE_SECONDS` 没有新结果时显示“数据过期”，不会继续显示“同步正常”。
 
+### Mail 健康状态
+
+同一个采集任务还会检查以下内容，显示在“Mail 健康”页，全部只读：
+
+| 检查 | 命令 | 需要注意 | 异常 |
+|---|---|---|---|
+| Exchange 服务 | `Test-ServiceHealth` | — | 必需服务未运行 |
+| 数据库和备份 | `Get-MailboxDatabase -Status` | 没有完整备份记录，或超过 `MAIL_BACKUP_WARN_DAYS` 天 | 未挂载 |
+| 磁盘空间 | `Win32_LogicalDisk` | 剩余低于 15% | 剩余低于 5% |
+| Mail 队列 | `Get-Queue` | 有邮件等待重试，或队列已暂停 | — |
+| 证书 | `Get-ExchangeCertificate` | 30 天内到期 | 已过期 |
+
+备份时间由 Exchange 记录，只有支持 Exchange 的备份软件才会更新；整机快照之类的备份可能一直显示没有记录，可设 `MAIL_BACKUP_WARN_DAYS=0` 关闭提醒。
+
+从只有订阅同步的版本升级时，以管理员身份在 Mail 上用新版脚本覆盖旧文件即可，不用重建任务：
+
+```powershell
+Copy-Item .\Collect-EdgeSyncStatus.ps1 C:\ProgramData\ExchangeEdgeDashboardEdgeSync\Collect-EdgeSyncStatus.ps1 -Force
+```
+
 ## 主要环境变量
 
 | 变量 | 默认值 | 说明 |
@@ -284,6 +305,7 @@ docker run -d \
 | `MAIL_STATUS_PATH` | `/C:/ProgramData/ExchangeEdgeDashboardStatus/edge-sync.json` | Mail 上的结果文件 |
 | `MAIL_SYNC_SECONDS` | `60` | 读取 Mail 结果的间隔秒数 |
 | `MAIL_STALE_SECONDS` | `900` | 超过该秒数没有新结果时标记为数据过期 |
+| `MAIL_BACKUP_WARN_DAYS` | `7` | 超过该天数没有完整备份时提醒；`0` 表示不检查备份 |
 | `MAX_ROWS` | `10000` | API 最大记录数 |
 | `DATABASE_PATH` | `/data/dashboard.db` | SQLite 持久化日志索引路径 |
 
