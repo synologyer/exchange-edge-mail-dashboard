@@ -35,10 +35,11 @@ New-NetFirewallRule -Name OpenSSH-Server-In-TCP -DisplayName 'OpenSSH Server (ss
 
 ```powershell
 net user edge_log_reader * /add
+Set-LocalUser -Name edge_log_reader -PasswordNeverExpires $true
 icacls "C:\Program Files\Microsoft\Exchange Server\V15\TransportRoles\Logs" /grant "edge_log_reader:(OI)(CI)RX"
 ```
 
-`net user` 会互动询问密码。不要把真实密码写在命令历史中。
+`net user` 会互动询问密码。不要把真实密码写在命令历史中。第二条命令让密码不过期；否则按 Windows 默认策略，密码约 42 天后过期，仪表盘会连不上。
 
 ## 2. 创建运行文件
 
@@ -238,6 +239,7 @@ docker run -d \
    Set-Service -Name sshd -StartupType Automatic
    Set-NetFirewallRule -Name OpenSSH-Server-In-TCP -RemoteAddress 192.0.2.50
    net user mail_status_reader * /add
+   Set-LocalUser -Name mail_status_reader -PasswordNeverExpires $true
    ```
 
    `192.0.2.50` 换成 Docker 主机 IP。
