@@ -7,6 +7,29 @@ from datetime import datetime, timezone
 MAX_BYTES = 8 * 1024 * 1024
 
 
+def read_remote_file(paramiko, node, password, verify, path, limit):
+    """Read one file over SFTP with a pinned host key; runs no remote command."""
+    if paramiko is None:
+        raise RuntimeError('SFTP 不可用')
+    client = paramiko.SSHClient()
+
+    class PinnedKey(paramiko.MissingHostKeyPolicy):
+        def missing_host_key(self, client, hostname, key):
+            verify(key, node['fingerprint'])
+
+    client.set_missing_host_key_policy(PinnedKey())
+    try:
+        client.connect(node['host'], port=node['port'], username=node['user'],
+                       password=password(node), timeout=10, banner_timeout=10,
+                       auth_timeout=10, allow_agent=False, look_for_keys=False)
+        with client.open_sftp() as sftp:
+            sftp.get_channel().settimeout(15)
+            with sftp.open(path, 'rb') as stream:
+                return stream.read(limit)
+    finally:
+        client.close()
+
+
 def validate_snapshot(raw):
     value = json.loads(raw.decode('utf-8-sig'))
     if value.get('schemaVersion') != 1 or value.get('status') not in ('ok', 'error'):
@@ -44,27 +67,9 @@ class QueueSnapshots:
             with (node['localRoot'] / 'Dashboard' / 'queue-snapshot.json').open('rb') as stream:
                 raw = stream.read(MAX_BYTES + 1)
         else:
-            if self.paramiko is None:
-                raise RuntimeError('SFTP 不可用')
             # A separate connection avoids waiting for the historical log synchronizer.
-            client = self.paramiko.SSHClient()
-            owner = self
-
-            class PinnedKey(self.paramiko.MissingHostKeyPolicy):
-                def missing_host_key(self, client, hostname, key):
-                    owner.verify(key, node['fingerprint'])
-
-            client.set_missing_host_key_policy(PinnedKey())
-            try:
-                client.connect(node['host'], port=node['port'], username=node['user'],
-                               password=self.password(node), timeout=10, banner_timeout=10,
-                               auth_timeout=10, allow_agent=False, look_for_keys=False)
-                with client.open_sftp() as sftp:
-                    sftp.get_channel().settimeout(15)
-                    with sftp.open(node['root'] + '/Dashboard/queue-snapshot.json', 'rb') as stream:
-                        raw = stream.read(MAX_BYTES + 1)
-            finally:
-                client.close()
+            raw = read_remote_file(self.paramiko, node, self.password, self.verify,
+                                   node['root'] + '/Dashboard/queue-snapshot.json', MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise ValueError('队列快照超过 8 MB 限制')
         return validate_snapshot(raw)

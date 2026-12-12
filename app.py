@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+from mail_status import MailStatus
 from queue_snapshots import QueueSnapshots
 
 try:
@@ -73,6 +74,17 @@ def edge_nodes():
     return nodes
 
 
+def mail_node():
+    return {
+        "host": os.getenv("MAIL_HOST", "").strip(), "port": int(os.getenv("MAIL_PORT", "").strip() or "22"),
+        "user": os.getenv("MAIL_USERNAME", "").strip(), "password": os.getenv("MAIL_PASSWORD", ""),
+        "passwordFile": os.getenv("MAIL_PASSWORD_FILE", "").strip(),
+        "fingerprint": os.getenv("MAIL_HOST_KEY_SHA256", "").strip().removeprefix("SHA256:"),
+        "statusPath": os.getenv("MAIL_STATUS_PATH", "").strip()
+        or "/C:/ProgramData/ExchangeEdgeDashboardStatus/edge-sync.json",
+    }
+
+
 EDGE_NODES = edge_nodes()
 LOG_ROOTS = [node["localRoot"] for node in EDGE_NODES]
 
@@ -88,7 +100,7 @@ def verify_host_key(key, expected):
         return
     actual = base64.b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
     if actual != expected.rstrip("="):
-        raise RuntimeError(f"Edge SSH host key mismatch: expected SHA256:{expected}, got SHA256:{actual}")
+        raise RuntimeError(f"SSH host key mismatch: expected SHA256:{expected}, got SHA256:{actual}")
 
 
 def sync_sftp_node(node, force=False):
@@ -881,6 +893,7 @@ def dashboard(days):
         # Sync state is live; the copy stored in the snapshot is only as new as the last rebuild.
         result["sync"] = sync_status(result["sync"]["newestRecord"])
         result["index"] = dict(_index_state)
+        result["mail"] = mail_status.payload()
         with _cache_lock:
             _cache[days] = (time.time(), result)
         return result
@@ -981,9 +994,12 @@ class Handler(SimpleHTTPRequestHandler):
 
 queue_snapshots = QueueSnapshots(EDGE_NODES, secret_password, verify_host_key, paramiko,
     int(os.getenv('QUEUE_SYNC_SECONDS', '30')), int(os.getenv('QUEUE_STALE_SECONDS', '120')))
+mail_status = MailStatus(mail_node(), secret_password, verify_host_key, paramiko,
+    int(os.getenv("MAIL_SYNC_SECONDS", "60")), int(os.getenv("MAIL_STALE_SECONDS", "900")))
 
 if __name__ == "__main__":
     print(f"Exchange Edge dashboard listening on 0.0.0.0:{PORT}; nodes={','.join(node['name'] for node in EDGE_NODES)}", flush=True)
     threading.Thread(target=background_index_loop, name="log-indexer", daemon=True).start()
     queue_snapshots.start()
+    mail_status.start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

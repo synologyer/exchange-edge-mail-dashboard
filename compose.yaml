@@ -26,6 +26,11 @@ services:
       QUEUE_STALE_SECONDS: ${QUEUE_STALE_SECONDS:-120}
       SNAPSHOT_MAX_AGE_SECONDS: ${SNAPSHOT_MAX_AGE_SECONDS:-300}
       CACHE_SECONDS: ${CACHE_SECONDS:-60}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-22}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD_FILE: ${MAIL_PASSWORD_FILE:-/run/edge-secrets/mail_password.txt}
+      MAIL_HOST_KEY_SHA256: ${MAIL_HOST_KEY_SHA256:-}
       DATABASE_PATH: ${DATABASE_PATH:-/data/dashboard.db}
     secrets:
       - edge_password

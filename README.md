@@ -77,10 +77,16 @@ services:
       SFTP_HISTORY_DAYS: ${SFTP_HISTORY_DAYS:-0}
       SNAPSHOT_MAX_AGE_SECONDS: ${SNAPSHOT_MAX_AGE_SECONDS:-300}
       CACHE_SECONDS: ${CACHE_SECONDS:-60}
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-22}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD_FILE: ${MAIL_PASSWORD_FILE:-/run/edge-secrets/mail_password.txt}
+      MAIL_HOST_KEY_SHA256: ${MAIL_HOST_KEY_SHA256:-}
       DATABASE_PATH: ${DATABASE_PATH:-/data/dashboard.db}
     secrets:
       - edge_password
     volumes:
+      - ./secrets:/run/edge-secrets:ro
       - ./data:/data
 
 secrets:
@@ -203,6 +209,45 @@ docker run -d \
   synologyer/exchange-edge-mail-dashboard:latest
 ```
 
+## Edge 与 Mail 状态（可选，连接 Mail 服务器）
+
+“运行总览”顶部显示三项状态：Edge 能否连接、Mail 能否连接，以及 `Test-EdgeSynchronization` 返回的订阅同步结果。该命令需要在 Mailbox 服务器上运行，因此由 Mail 上的计划任务每 5 分钟运行一次并保存结果，面板再通过 OpenSSH（SFTP）只读取这个文件。面板不在 Mail 上执行命令，专用账号也不需要任何 Exchange 权限。
+
+“连接正常”表示面板能登录该服务器；订阅同步（TCP 50636）正常不代表邮件收发（TCP 25）正常。
+
+1. 在 Mail 服务器以管理员身份打开 PowerShell，启用 OpenSSH，只允许 Docker 主机连接，并创建专用账号：
+
+   ```powershell
+   Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+   Start-Service sshd
+   Set-Service -Name sshd -StartupType Automatic
+   Set-NetFirewallRule -Name OpenSSH-Server-In-TCP -RemoteAddress 192.0.2.50
+   net user mail_status_reader * /add
+   ```
+
+   `192.0.2.50` 换成 Docker 主机 IP。
+
+2. 把 `scripts` 目录的 `Collect-EdgeSyncStatus.ps1` 和 `Install-EdgeSyncCollector.bat` 放进 Mail 上的同一目录。使用能运行 `Test-EdgeSynchronization` 的域管理员账号，以管理员身份打开 **命令提示符（cmd.exe）** 运行：
+
+   ```bat
+   Install-EdgeSyncCollector.bat mail_status_reader
+   ```
+
+   安装器先实际检查一次，成功后才创建任务 `ExchangeEdgeDashboard-EdgeSyncStatus`。结果保存在 `%ProgramData%\ExchangeEdgeDashboardStatus\edge-sync.json`。
+
+3. 在 Docker 主机把该账号密码写入 `secrets/mail_password.txt`，在 `.env` 中填写：
+
+   ```dotenv
+   MAIL_HOST=192.0.2.10
+   MAIL_PORT=22
+   MAIL_USERNAME=mail_status_reader
+   MAIL_HOST_KEY_SHA256=
+   ```
+
+   自己编写的 `compose.yaml` 还需要加入上文示例中的 `MAIL_*` 变量和 `./secrets:/run/edge-secrets:ro` 挂载。
+
+超过 `MAIL_STALE_SECONDS` 没有新结果时显示“数据过期”，不会继续显示“同步正常”。
+
 ## 主要环境变量
 
 | 变量 | 默认值 | 说明 |
@@ -231,6 +276,14 @@ docker run -d \
 | `QUEUE_STALE_SECONDS` | `120` | 超过该秒数的快照显示为过期 |
 | `SNAPSHOT_MAX_AGE_SECONDS` | `300` | 没有新日志时，重新计算 1/7/30 天统计的最长间隔秒数 |
 | `CACHE_SECONDS` | `60` | 后端缓存秒数 |
+| `MAIL_HOST` | 空 | Mail 服务器 IP；为空时不连接 Mail |
+| `MAIL_PORT` | `22` | Mail 的 OpenSSH 端口 |
+| `MAIL_USERNAME` | 空 | Mail 上只读取同步结果的账号 |
+| `MAIL_PASSWORD_FILE` | 空 | Mail 账号密码文件；Compose 示例默认为 `/run/edge-secrets/mail_password.txt` |
+| `MAIL_HOST_KEY_SHA256` | 空 | Mail 的 SSH 主机密钥指纹，建议首次连接后填写 |
+| `MAIL_STATUS_PATH` | `/C:/ProgramData/ExchangeEdgeDashboardStatus/edge-sync.json` | Mail 上的结果文件 |
+| `MAIL_SYNC_SECONDS` | `60` | 读取 Mail 结果的间隔秒数 |
+| `MAIL_STALE_SECONDS` | `900` | 超过该秒数没有新结果时标记为数据过期 |
 | `MAX_ROWS` | `10000` | API 最大记录数 |
 | `DATABASE_PATH` | `/data/dashboard.db` | SQLite 持久化日志索引路径 |
 

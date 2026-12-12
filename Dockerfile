@@ -4,6 +4,7 @@ LABEL org.opencontainers.image.title="Exchange Edge Mail Dashboard" \
 WORKDIR /app
 COPY app.py /app/app.py
 COPY queue_snapshots.py /app/queue_snapshots.py
+COPY mail_status.py /app/mail_status.py
 COPY static /app/static
 RUN pip install --no-cache-dir "paramiko==3.5.1" && \
     addgroup -S dashboard && adduser -S -G dashboard dashboard && \
