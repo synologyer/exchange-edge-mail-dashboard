@@ -75,6 +75,7 @@ services:
       SFTP_SYNC_SECONDS: ${SFTP_SYNC_SECONDS:-60}
       BACKGROUND_INDEX_SECONDS: ${BACKGROUND_INDEX_SECONDS:-30}
       SFTP_HISTORY_DAYS: ${SFTP_HISTORY_DAYS:-0}
+      SNAPSHOT_MAX_AGE_SECONDS: ${SNAPSHOT_MAX_AGE_SECONDS:-300}
       CACHE_SECONDS: ${CACHE_SECONDS:-60}
       DATABASE_PATH: ${DATABASE_PATH:-/data/dashboard.db}
     secrets:
@@ -228,6 +229,7 @@ docker run -d \
 | `SFTP_HISTORY_DAYS` | `0` | 首次同步历史天数；`0` 表示当前保留的全部日志 |
 | `QUEUE_SYNC_SECONDS` | `30` | Docker 从每台 Edge 检查队列快照的间隔秒数 |
 | `QUEUE_STALE_SECONDS` | `120` | 超过该秒数的快照显示为过期 |
+| `SNAPSHOT_MAX_AGE_SECONDS` | `300` | 没有新日志时，重新计算 1/7/30 天统计的最长间隔秒数 |
 | `CACHE_SECONDS` | `60` | 后端缓存秒数 |
 | `MAX_ROWS` | `10000` | API 最大记录数 |
 | `DATABASE_PATH` | `/data/dashboard.db` | SQLite 持久化日志索引路径 |

@@ -22,6 +22,7 @@ except ImportError:
 
 SFTP_SYNC_SECONDS = int(os.getenv("SFTP_SYNC_SECONDS", "60"))
 BACKGROUND_INDEX_SECONDS = int(os.getenv("BACKGROUND_INDEX_SECONDS", "30"))
+SNAPSHOT_MAX_AGE_SECONDS = int(os.getenv("SNAPSHOT_MAX_AGE_SECONDS", "300"))
 SFTP_HISTORY_DAYS = int(os.getenv("SFTP_HISTORY_DAYS", "0"))
 COMPANY_DOMAIN = os.getenv("COMPANY_DOMAIN", "").strip().lower().lstrip("@")
 TRUSTED_EXCHANGE_IP = os.getenv("TRUSTED_EXCHANGE_IP", "").strip()
@@ -322,10 +323,24 @@ def all_log_files():
     return sorted(set(files))
 
 
+def snapshot_is_fresh(generated_at):
+    stamp = parse_time(generated_at)
+    if stamp is None:
+        return False
+    age = (datetime.now(timezone.utc) - stamp).total_seconds()
+    return 0 <= age < SNAPSHOT_MAX_AGE_SECONDS
+
+
 def background_index_once():
     _index_state.update(running=True, lastError="")
     try:
-        sync_sftp_logs()
+        # A failed sync must not freeze the rolling 1/7/30-day windows, so the
+        # error is raised only after the stored rows have been re-analyzed.
+        sync_error = None
+        try:
+            sync_sftp_logs()
+        except Exception as exc:
+            sync_error = exc
         files = all_log_files()
         changed = index_log_files(files)
         expected_config = {"domain": COMPANY_DOMAIN, "trustedIps": sorted(TRUSTED_EXCHANGE_IPS),
@@ -333,11 +348,11 @@ def background_index_once():
                            "analyzerVersion": ANALYZER_VERSION}
         with _db_lock:
             with database() as connection:
-                saved_snapshots = connection.execute("SELECT days,payload FROM dashboard_snapshots").fetchall()
+                saved_snapshots = connection.execute("SELECT days,payload,generated_at FROM dashboard_snapshots").fetchall()
         snapshot_days = set()
-        for days, payload in saved_snapshots:
+        for days, payload, generated_at in saved_snapshots:
             try:
-                if json.loads(payload).get("config") == expected_config:
+                if json.loads(payload).get("config") == expected_config and snapshot_is_fresh(generated_at):
                     snapshot_days.add(days)
             except json.JSONDecodeError:
                 pass
@@ -362,6 +377,8 @@ def background_index_once():
                         )
             with _cache_lock:
                 _cache.clear()
+        if sync_error:
+            raise sync_error
         _index_state.update(lastSuccess=datetime.now(timezone.utc).isoformat(),
                             files=len(files), changed=changed)
     except Exception as exc:
@@ -609,6 +626,22 @@ def item(stamp, kind, sender="", recipients="", remote_ip="", subject="", status
     }
 
 
+def sync_status(newest_record=""):
+    node_status = []
+    for node in EDGE_NODES:
+        state = _sync_state[node["name"]]
+        node_status.append({"name": node["name"], "host": node["host"],
+                            "mode": "sftp" if node["host"] else "mount",
+                            "online": (bool(state["lastSuccess"]) if node["host"] else node["localRoot"].is_dir()) and not state["lastError"],
+                            "lastSuccess": datetime.fromtimestamp(state["lastSuccess"], timezone.utc).isoformat() if state["lastSuccess"] else "",
+                            "lastError": state["lastError"]})
+    last_success = max((state["lastSuccess"] for state in _sync_state.values()), default=0)
+    return {"mode": "sftp" if any(node["host"] for node in EDGE_NODES) else "mount",
+            "lastSuccess": datetime.fromtimestamp(last_success, timezone.utc).isoformat() if last_success else "",
+            "newestRecord": newest_record, "intervalSeconds": SFTP_SYNC_SECONDS,
+            "nodes": node_status}
+
+
 def analyze_dashboard(days):
     if not COMPANY_DOMAIN or not TRUSTED_EXCHANGE_IPS:
         raise RuntimeError("COMPANY_DOMAIN and TRUSTED_EXCHANGE_IP/TRUSTED_EXCHANGE_IPS are required")
@@ -788,25 +821,13 @@ def analyze_dashboard(days):
                            "rejected": sum(r["type"] in ("已有邮箱邮件被拒", "无效邮箱投递") for r in subset),
                            "spoofed": sum(r["type"].startswith("匿名冒充公司域") for r in subset)})
     newest_record = records[0]["time"] if records else ""
-    node_status = []
-    for node in EDGE_NODES:
-        state = _sync_state[node["name"]]
-        node_status.append({"name": node["name"], "host": node["host"],
-                            "mode": "sftp" if node["host"] else "mount",
-                            "online": (bool(state["lastSuccess"]) if node["host"] else node["localRoot"].is_dir()) and not state["lastError"],
-                            "lastSuccess": datetime.fromtimestamp(state["lastSuccess"], timezone.utc).isoformat() if state["lastSuccess"] else "",
-                            "lastError": state["lastError"]})
-    last_success = max((state["lastSuccess"] for state in _sync_state.values()), default=0)
     return {"generatedAt": datetime.now(timezone.utc).isoformat(), "days": days,
             "config": {"domain": COMPANY_DOMAIN, "trustedIps": sorted(TRUSTED_EXCHANGE_IPS),
                        "nodes": [node["name"] for node in EDGE_NODES],
                        "analyzerVersion": ANALYZER_VERSION},
             "files": {"tracking": len(tracking), "agent": len(agent_files), "protocol": len(protocol_files)},
             "trustedMessages": len(trusted), "counts": counts, "daily": daily, "hourly": hourly,
-            "sync": {"mode": "sftp" if any(node["host"] for node in EDGE_NODES) else "mount",
-                     "lastSuccess": datetime.fromtimestamp(last_success, timezone.utc).isoformat() if last_success else "",
-                     "newestRecord": newest_record, "intervalSeconds": SFTP_SYNC_SECONDS,
-                     "nodes": node_status},
+            "sync": sync_status(newest_record),
             "index": dict(_index_state),
             "items": records}
 
@@ -831,9 +852,7 @@ def empty_dashboard(days):
             "counts": {"inbound": 0, "outbound": 0, "rejected": 0, "failed": 0,
                        "systemNdr": 0, "anomaly": 0, "spoofed": 0},
             "daily": daily, "hourly": hourly,
-            "sync": {"mode": "sftp" if any(node["host"] for node in EDGE_NODES) else "mount",
-                     "lastSuccess": "", "newestRecord": "", "intervalSeconds": SFTP_SYNC_SECONDS,
-                     "nodes": []}, "totalEvents": 0}
+            "sync": sync_status(), "totalEvents": 0}
 
 
 def dashboard(days):
@@ -857,6 +876,8 @@ def dashboard(days):
         if result.get("config") != expected_config:
             result = empty_dashboard(days)
         result["generatedAt"] = datetime.now(timezone.utc).isoformat()
+        # Sync state is live; the copy stored in the snapshot is only as new as the last rebuild.
+        result["sync"] = sync_status(result["sync"]["newestRecord"])
         result["index"] = dict(_index_state)
         with _cache_lock:
             _cache[days] = (time.time(), result)
